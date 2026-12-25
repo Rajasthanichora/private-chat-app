@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#0B0B0F" id="meta-theme-color" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LocalChat" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <title>LocalChat · Private Messaging</title>
+  <link rel="stylesheet" href="styles.css?v=20261224c" />
+</head>
+<body>
+  <!-- LOBBY / ROOM ENTRY -->
+  <main id="lobby-screen" class="lobby-screen">
+    <div class="lobby-glow lobby-glow-1" aria-hidden="true"></div>
+    <div class="lobby-glow lobby-glow-2" aria-hidden="true"></div>
+
+    <div class="lobby-card">
+      <div class="privacy-chip">
+        <span class="ico ico-xxs icon-shield" aria-hidden="true"></span>
+        <span>Zero cloud · Local network only</span>
+      </div>
+
+      <div class="brand">
+        <div class="brand-logo">
+          <img src="/icon.svg" alt="LocalChat logo" />
+        </div>
+        <h1>LocalChat</h1>
+        <p class="subtitle">Private two-person messaging with instant PIN rooms and a local media library.</p>
+      </div>
+
+      <!-- Main choices -->
+      <div id="lobby-actions" class="lobby-actions">
+        <button id="btn-host" class="action-card action-card-primary" type="button">
+          <span class="action-card-icon">
+            <span class="ico icon-wifi" aria-hidden="true"></span>
+          </span>
+          <span class="action-card-body">
+            <strong>Host a Room</strong>
+            <small>Generate a 3-digit PIN &amp; invite a joiner</small>
+          </span>
+          <span class="ico ico-sm action-chevron icon-chevron-down" aria-hidden="true"></span>
+        </button>
+
+        <button id="btn-show-join" class="action-card" type="button">
+          <span class="action-card-icon secondary">
+            <span class="ico icon-key" aria-hidden="true"></span>
+          </span>
+          <span class="action-card-body">
+            <strong>Join a Room</strong>
+            <small>Enter the 3-digit PIN to connect instantly</small>
+          </span>
+          <span class="ico ico-sm action-chevron icon-chevron-down" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <!-- HOST WAITING VIEW -->
+      <div id="host-panel" class="panel hidden">
+        <p class="panel-label">Share this 3-digit PIN</p>
+        <div class="pin-display-card">
+          <div id="host-pin" class="pin-display">---</div>
+          <button id="btn-copy-pin" class="chip-btn" type="button" title="Copy PIN">
+            <span class="ico ico-xs icon-copy" aria-hidden="true"></span>
+            <span>Copy PIN</span>
+          </button>
+        </div>
+
+        <div class="waiting-pill">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span>Waiting for joiner to join…</span>
+        </div>
+
+        <button id="btn-cancel-host" class="btn btn-ghost btn-block" type="button">
+          <span class="ico ico-sm icon-arrow-left" aria-hidden="true"></span>
+          <span>Back</span>
+        </button>
+      </div>
+
+      <!-- JOIN INPUT VIEW (OTP-style segmented PIN) -->
+      <div id="join-panel" class="panel hidden">
+        <p class="panel-label">Enter the 3-digit room PIN</p>
+        <form id="join-form" class="join-form" autocomplete="off">
+          <div class="otp-row" id="otp-row">
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Digit 1" />
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Digit 2" />
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Digit 3" />
+          </div>
+          <p id="join-error" class="error-text hidden" role="alert"></p>
+          <button type="submit" id="btn-join-submit" class="btn btn-primary btn-lg">
+            <span>Connect to Room</span>
+          </button>
+        </form>
+        <button id="btn-cancel-join" class="btn btn-ghost btn-block" type="button">
+          <span class="ico ico-sm icon-arrow-left" aria-hidden="true"></span>
+          <span>Back</span>
+        </button>
+      </div>
+
+      <!-- SAFETY REJOIN VIEW (shown after 30 minutes inactive or offline) -->
+      <div id="rejoin-panel" class="panel hidden">
+        <div class="rejoin-icon" aria-hidden="true">
+          <span class="ico ico-lg icon-shield"></span>
+        </div>
+        <div class="rejoin-copy">
+          <h3>Paused for safety</h3>
+          <p class="panel-label">No activity for 30 minutes. Rejoin your room to continue chatting.</p>
+        </div>
+        <div class="rejoin-pin-pill">
+          <span class="ico ico-xxs icon-lock" aria-hidden="true"></span>
+          <span>Room PIN: <strong id="rejoin-pin-text">---</strong></span>
+        </div>
+        <p id="rejoin-error" class="error-text hidden" role="alert"></p>
+        <button id="btn-rejoin-room" class="btn btn-primary btn-lg btn-block" type="button">
+          <span class="ico ico-sm icon-wifi" aria-hidden="true"></span>
+          <span>Rejoin Room</span>
+        </button>
+        <button id="btn-rejoin-leave" class="btn btn-ghost btn-block" type="button">
+          <span class="ico ico-sm icon-log-out" aria-hidden="true"></span>
+          <span>Back to Home</span>
+        </button>
+      </div>
+
+      <div class="lobby-footer">
+        <span class="ico ico-xxs icon-lock" aria-hidden="true"></span>
+        <span>No signup · Stored on host device · Mobile ready</span>
+      </div>
+    </div>
+  </main>
+
+  <!-- CHAT SCREEN: SIDEBAR + CONVERSATION -->
+  <section id="chat-screen" class="chat-screen hidden">
+    <div id="sidebar-overlay" class="sidebar-overlay" aria-hidden="true"></div>
+
+    <!-- LEFT SIDEBAR (static on desktop, slide-in drawer on mobile) -->
+    <aside id="sidebar" class="sidebar" aria-label="Room sidebar">
+      <div class="sidebar-head">
+        <div class="brand-row">
+          <span class="brand-mark" aria-hidden="true">
+            <span class="ico icon-message-circle"></span>
+          </span>
+          <span class="brand-text">
+            <span class="brand-name">LocalChat</span>
+            <span class="brand-tag">Private · Local</span>
+          </span>
+          <button id="btn-close-sidebar" class="icon-btn sidebar-close" type="button" title="Close sidebar" aria-label="Close sidebar">
+            <span class="ico icon-x" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-section-label">
+        <span>Media Library</span>
+      </div>
+
+      <div class="contact-list">
+        <button id="btn-open-upload-page" class="contact-card upload-entry-card" type="button" aria-label="Open upload page">
+          <span class="avatar-wrap">
+            <span class="avatar avatar-lg upload-entry-avatar">
+              <span class="ico ico-sm icon-upload" aria-hidden="true"></span>
+            </span>
+          </span>
+          <span class="contact-body">
+            <span class="contact-top">
+              <span class="contact-name">Upload Media</span>
+            </span>
+            <span class="contact-preview">Images, GIFs, videos &amp; stickers</span>
+            <span class="contact-status">Custom tags · Multiple tags</span>
+          </span>
+          <span class="ico ico-xs action-chevron icon-chevron-down" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="sidebar-privacy">
+        <span class="sidebar-privacy-icon" aria-hidden="true">
+          <span class="ico ico-sm icon-lock"></span>
+        </span>
+        <div class="sidebar-privacy-text">
+          <strong>Private room</strong>
+          <span>Only the two of you. Nothing leaves this device.</span>
+        </div>
+      </div>
+
+      <div class="sidebar-foot">
+        <button id="btn-side-settings" class="side-action" type="button" title="Settings" aria-label="Open settings">
+          <span class="ico ico-sm icon-settings" aria-hidden="true"></span>
+          <span>Settings</span>
+        </button>
+        <div class="more-wrap">
+          <button id="btn-side-more" class="icon-btn side-more-btn" type="button" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="sidebar-more-menu">
+            <span class="ico icon-more-horizontal" aria-hidden="true"></span>
+          </button>
+          <div id="sidebar-more-menu" class="popover-menu hidden" role="menu" aria-label="Room options">
+            <button id="btn-side-copy-pin" class="popover-item" type="button" role="menuitem">
+              <span class="ico ico-sm icon-key" aria-hidden="true"></span>
+              <span>Copy room PIN</span>
+            </button>
+            <div class="popover-sep" role="separator"></div>
+            <button id="btn-side-leave" class="popover-item danger" type="button" role="menuitem">
+              <span class="ico ico-sm icon-log-out" aria-hidden="true"></span>
+              <span>Leave room</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CONVERSATION PANE -->
+    <main class="chat-main">
+      <!-- Frosted Sticky Header -->
+      <header class="chat-header">
+        <div class="chat-header-inner">
+          <button id="btn-open-sidebar" class="icon-btn header-menu-btn" type="button" title="Open sidebar" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false">
+            <span class="ico icon-arrow-left" aria-hidden="true"></span>
+          </button>
+
+          <div class="peer-info">
+            <div class="avatar-wrap">
+              <div class="avatar" id="peer-avatar">J</div>
+              <span class="presence-dot" id="presence-dot"></span>
+            </div>
+            <div class="peer-meta">
+              <div class="peer-name-row">
+                <span class="peer-name" id="peer-name">Joiner</span>
+              </div>
+              <div class="peer-status" id="peer-status">Waiting for joiner…</div>
+            </div>
+          </div>
+
+          <div class="header-actions">
+            <button id="room-pin-badge" class="pin-badge" type="button" title="Tap to copy PIN" aria-label="Copy room PIN">
+              <span class="ico ico-xxs icon-lock" aria-hidden="true"></span>
+              <span id="room-pin-text">---</span>
+            </button>
+            <button id="btn-open-settings" class="icon-btn" type="button" title="Settings" aria-label="Settings">
+              <span class="ico icon-settings" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Offline / reconnecting banner -->
+      <div id="connection-banner" class="connection-banner hidden" role="status" aria-live="polite">
+        <span class="ico ico-sm icon-wifi-off" aria-hidden="true"></span>
+        <span>Connection lost — reconnecting…</span>
+      </div>
+
+      <!-- Active message search summary -->
+      <div id="search-bar" class="search-bar hidden" role="status" aria-live="polite">
+        <span class="ico ico-sm icon-search" aria-hidden="true"></span>
+        <span class="search-bar-label">Search</span>
+        <span id="search-bar-text" class="search-bar-query"></span>
+        <span id="search-count" class="search-count"></span>
+        <button id="btn-clear-search-bar" class="search-bar-clear" type="button" title="Clear search" aria-label="Clear search">
+          <span class="ico ico-xs icon-x" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <!-- Messages canvas -->
+      <div class="messages-area">
+      <div id="messages-container" class="messages-container">
+        <div class="messages-inner">
+          <!-- Loading skeleton (shown only while an existing session/room is being restored) -->
+          <div id="messages-skeleton" class="messages-skeleton hidden" aria-hidden="true">
+            <div class="sk-row left"><span class="sk-avatar"></span><span class="sk-bubble sk-w-1"></span></div>
+            <div class="sk-row left grouped"><span class="sk-avatar sk-ghost"></span><span class="sk-bubble sk-w-2"></span></div>
+            <div class="sk-row right"><span class="sk-bubble sk-w-3"></span></div>
+            <div class="sk-row left"><span class="sk-avatar"></span><span class="sk-bubble sk-w-4"></span></div>
+            <div class="sk-row right"><span class="sk-bubble sk-w-5"></span></div>
+            <div class="sk-row right grouped"><span class="sk-bubble sk-w-2"></span></div>
+          </div>
+
+          <div id="empty-chat" class="empty-chat">
+            <div class="empty-card">
+              <div class="empty-icon" aria-hidden="true">
+                <span class="ico icon-message-circle"></span>
+                <span class="empty-lock"><span class="ico ico-xs icon-lock"></span></span>
+              </div>
+              <h3>Your private space</h3>
+              <p>Messages, photos and videos stay on this device — no cloud, no accounts. Say hello when you’re ready.</p>
+              <div class="empty-pin-hint" id="empty-pin-hint"></div>
+            </div>
+          </div>
+
+          <div id="search-empty" class="search-empty hidden">
+            <div class="search-empty-icon" aria-hidden="true">
+              <span class="ico icon-search"></span>
+            </div>
+            <p>No messages found</p>
+            <span>Try a different keyword or phrase.</span>
+          </div>
+
+          <div id="messages-list" class="messages-list"></div>
+
+          <!-- Live animated typing bubble -->
+          <div id="typing-bubble" class="msg-row peer hidden">
+            <div class="msg-bubble typing-bubble-inner" aria-label="Joiner is typing">
+              <span class="dot"></span>
+              <span class="dot"></span>
+              <span class="dot"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scroll to bottom FAB -->
+      <button id="scroll-fab" class="scroll-fab hidden" type="button" title="Jump to latest" aria-label="Jump to latest">
+        <span class="ico ico-sm icon-chevron-down" aria-hidden="true"></span>
+        <span id="unread-badge" class="unread-badge hidden">0</span>
+      </button>
+      </div>
+
+      <!-- Reply Banner -->
+      <div id="reply-banner" class="reply-banner hidden">
+        <div class="reply-banner-bar" aria-hidden="true"></div>
+        <div class="reply-banner-content">
+          <span class="reply-banner-label">Replying to</span>
+          <span id="reply-banner-text" class="reply-banner-text"></span>
+        </div>
+        <button id="btn-cancel-reply" class="icon-btn icon-btn-sm" type="button" title="Cancel reply" aria-label="Cancel reply">
+          <span class="ico ico-sm icon-x" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <!-- Edit Message Banner -->
+      <div id="edit-banner" class="reply-banner edit-banner hidden">
+        <div class="reply-banner-bar edit-banner-bar" aria-hidden="true"></div>
+        <div class="reply-banner-content">
+          <span class="reply-banner-label edit-banner-label">Editing message</span>
+          <span id="edit-banner-text" class="reply-banner-text"></span>
+        </div>
+        <button id="btn-cancel-edit" class="icon-btn icon-btn-sm" type="button" title="Cancel edit" aria-label="Cancel edit">
+          <span class="ico ico-sm icon-x" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <!-- Floating Composer -->
+      <footer class="input-bar">
+        <div class="composer-wrap">
+          <div class="composer-pill">
+            <button id="btn-open-gallery" class="composer-icon-btn" type="button" title="Open Media Gallery" aria-label="Open Media Gallery" aria-haspopup="dialog">
+              <span class="ico icon-image" aria-hidden="true"></span>
+            </button>
+
+            <textarea
+              id="message-input"
+              rows="1"
+              placeholder="Message…"
+              autocomplete="off"
+              enterkeyhint="send"
+              aria-label="Message"
+            ></textarea>
+
+            <button id="btn-emoji" class="composer-icon-btn" type="button" title="Romantic emojis" aria-label="Insert emoji" aria-haspopup="dialog" aria-expanded="false" aria-controls="emoji-popover">
+              <span class="ico icon-smile" aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <button id="btn-send-message" class="send-btn" type="button" title="Send" aria-label="Send message" disabled>
+            <span class="ico icon-send" aria-hidden="true"></span>
+          </button>
+
+          <div id="emoji-popover" class="emoji-popover hidden" role="dialog" aria-label="Choose an emoji">
+            <div id="emoji-fav-section" class="emoji-section emoji-fav-section hidden">
+              <div class="emoji-section-title">
+                <span class="ico ico-xxs icon-star" aria-hidden="true"></span>
+                <span>Favourites</span>
+              </div>
+              <div id="emoji-fav-grid" class="emoji-grid"></div>
+            </div>
+            <div class="emoji-section">
+              <div class="emoji-section-title">All emojis</div>
+              <div id="emoji-grid" class="emoji-grid"></div>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </section>
+
+  <!-- MESSAGE CONTEXT / ACTION SHEET (Mobile tap/long-press + Desktop) -->
+  <div id="msg-menu-backdrop" class="sheet-backdrop hidden"></div>
+  <div id="msg-menu" class="msg-menu hidden" role="dialog" aria-label="Message actions">
+    <div class="msg-menu-reactions" id="msg-menu-reactions">
+      <div class="msg-menu-emoji-list" id="msg-menu-emoji-list"></div>
+      <button class="emoji-btn media-react-trigger" type="button" id="btn-menu-react-media" title="React with Media" aria-label="React with media">
+        <span class="ico ico-sm icon-image" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div class="msg-menu-list">
+      <button class="menu-item" type="button" id="btn-menu-reply">
+        <span class="ico ico-sm icon-reply" aria-hidden="true"></span>
+        <span>Reply</span>
+      </button>
+      <button class="menu-item" type="button" id="btn-menu-reply-media">
+        <span class="ico ico-sm icon-image" aria-hidden="true"></span>
+        <span>Reply with Media</span>
+      </button>
+      <button class="menu-item" type="button" id="btn-menu-copy">
+        <span class="ico ico-sm icon-copy" aria-hidden="true"></span>
+        <span>Copy Text</span>
+      </button>
+      <button class="menu-item" type="button" id="btn-menu-edit">
+        <span class="ico ico-sm icon-edit" aria-hidden="true"></span>
+        <span>Edit Message</span>
+      </button>
+      <button class="menu-item danger" type="button" id="btn-menu-unsend">
+        <span class="ico ico-sm icon-undo" aria-hidden="true"></span>
+        <span>Unsend</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- QUICK MEDIA GALLERY BOTTOM SHEET -->
+  <div id="gallery-backdrop" class="sheet-backdrop hidden"></div>
+  <aside id="gallery-sheet" class="bottom-sheet gallery-sheet hidden" aria-label="Media Gallery">
+    <div class="sheet-handle-area" id="gallery-handle">
+      <div class="sheet-handle"></div>
+    </div>
+
+    <div class="gallery-header">
+      <div class="gallery-title-group">
+        <h2 id="gallery-title">Gallery</h2>
+      </div>
+
+      <div class="gallery-type-tabs" id="gallery-type-tabs" role="tablist" aria-label="Media type">
+        <button class="gallery-type-btn active" type="button" data-type="image" role="tab" aria-selected="true" title="Images" aria-label="Show images">
+          <span class="ico icon-image" aria-hidden="true"></span>
+          <span>Image</span>
+        </button>
+        <button class="gallery-type-btn" type="button" data-type="video" role="tab" aria-selected="false" title="Videos" aria-label="Show videos">
+          <span class="ico icon-play" aria-hidden="true"></span>
+          <span>Video</span>
+        </button>
+        <button class="gallery-type-btn" type="button" data-type="gif" role="tab" aria-selected="false" title="GIFs" aria-label="Show GIFs">
+          <span class="ico icon-gif" aria-hidden="true"></span>
+          <span>GIF</span>
+        </button>
+        <button class="gallery-type-btn" type="button" data-type="sticker" role="tab" aria-selected="false" title="Stickers" aria-label="Show stickers">
+          <span class="ico icon-sticker" aria-hidden="true"></span>
+          <span>Sticker</span>
+        </button>
+      </div>
+
+      <div class="gallery-header-actions">
+        <button id="btn-close-gallery" class="icon-btn icon-btn-sm" type="button" title="Close" aria-label="Close gallery">
+          <span class="ico ico-sm icon-x" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+
+    <span id="gallery-mode-pill" class="mode-pill gallery-mode-pill hidden"></span>
+
+    <div class="gallery-tags" id="gallery-tags" aria-label="Filter gallery by tags">
+      <div class="gallery-tag-strip" id="gallery-tag-strip-1" role="group" aria-label="Media tags"></div>
+      <div class="gallery-tag-strip hidden" id="gallery-tag-strip-2" role="group" aria-label="More media tags"></div>
+    </div>
+
+    <div id="gallery-grid" class="gallery-grid"></div>
+    <div id="gallery-empty" class="gallery-empty hidden">
+      <div class="gallery-empty-icon" aria-hidden="true">
+        <span class="ico icon-image"></span>
+      </div>
+      <p id="gallery-empty-title">No media found</p>
+      <small id="gallery-empty-desc">Upload media into this tag folder from the <strong>Upload Media</strong> page.</small>
+    </div>
+  </aside>
+
+  <!-- DEVELOPER PIN MODAL FOR UPLOAD MEDIA -->
+  <div id="upload-pin-modal" class="modal hidden">
+    <div class="modal-card pin-modal-card" role="dialog" aria-modal="true" aria-labelledby="upload-pin-title">
+      <div class="modal-header">
+        <h3 id="upload-pin-title">Developer PIN</h3>
+        <button id="btn-close-upload-pin" class="icon-btn icon-btn-sm" type="button" aria-label="Close PIN prompt" title="Close">
+          <span class="ico ico-sm icon-x" aria-hidden="true"></span>
+        </button>
+      </div>
+      <p class="pin-modal-desc">Enter the 4-digit developer PIN to access Upload Media.</p>
+      <form id="upload-pin-form" class="pin-modal-form" autocomplete="off">
+        <input
+          id="upload-pin-input"
+          class="modern-input pin-modal-input"
+          type="password"
+          inputmode="numeric"
+          maxlength="4"
+          pattern="\d{4}"
+          placeholder="••••"
+          aria-label="4-digit developer PIN"
+          autocomplete="off"
+        />
+        <p id="upload-pin-error" class="error-text hidden" role="alert"></p>
+        <div class="pin-modal-actions">
+          <button id="btn-cancel-upload-pin" class="btn btn-secondary" type="button">Cancel</button>
+          <button id="btn-submit-upload-pin" class="btn btn-primary" type="submit">Unlock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- DEDICATED UPLOAD MEDIA PAGE -->
+  <section id="upload-page" class="upload-page hidden" aria-label="Upload media">
+    <div class="upload-page-inner">
+      <header class="upload-page-header">
+        <button id="btn-close-upload-page" class="icon-btn" type="button" title="Back" aria-label="Back to chat">
+          <span class="ico icon-arrow-left" aria-hidden="true"></span>
+        </button>
+        <div class="upload-page-title-wrap">
+          <h2>Upload Media</h2>
+          <p>Images, GIFs, videos &amp; stickers with permanent custom tags</p>
+        </div>
+      </header>
+
+      <div class="upload-page-scroll">
+        <div class="upload-section">
+          <div class="upload-section-label">Media type</div>
+          <div class="upload-page-types" id="upload-page-types" role="group" aria-label="Choose media type">
+            <button class="upload-tag active" type="button" data-type="image" aria-pressed="true">Image</button>
+            <button class="upload-tag" type="button" data-type="gif" aria-pressed="false">GIF</button>
+            <button class="upload-tag" type="button" data-type="video" aria-pressed="false">Video</button>
+            <button class="upload-tag" type="button" data-type="sticker" aria-pressed="false">Sticker</button>
+          </div>
+        </div>
+
+        <div class="upload-section">
+          <div class="upload-section-label">Custom tags</div>
+          <div id="upload-page-tag-list" class="upload-page-tag-list" role="group" aria-label="Assign tags">
+            <span class="upload-page-tag-empty">No custom tags yet — create one below.</span>
+          </div>
+          <div class="upload-new-tag-row">
+            <input id="upload-page-new-tag" class="modern-input upload-new-tag-input" type="text" maxlength="24" placeholder="Create a tag (e.g. memes)…" aria-label="New tag name" autocomplete="off" />
+            <button id="btn-upload-page-add-tag" class="btn btn-secondary btn-sm" type="button">Add Tag</button>
+          </div>
+          <p class="upload-page-hint">Tap tags to assign multiple tags — a folder is created automatically inside <code>uploads/&lt;category&gt;/&lt;tag&gt;/</code> and deleting a tag removes that folder. Media with multiple tags is saved in each tag folder without duplication in the gallery.</p>
+        </div>
+
+        <div class="upload-section">
+          <div class="upload-section-label">Choose files</div>
+          <label class="upload-dropzone" id="upload-page-dropzone" for="upload-page-file-input">
+            <span class="upload-dropzone-icon">
+              <span class="ico icon-upload" aria-hidden="true"></span>
+            </span>
+            <span class="upload-dropzone-text">
+              <strong>Tap to choose files</strong>
+              <small>or drag &amp; drop · Image, GIF, video, sticker</small>
+            </span>
+            <input id="upload-page-file-input" type="file" accept="image/*,video/*,.gif,.webp,.apng,.avif,.heic,.heif,.mp4,.webm,.mov,.m4v,.3gp,.mkv,.ogv" multiple hidden />
+          </label>
+          <div id="upload-page-file-list" class="upload-page-file-list"></div>
+        </div>
+
+        <div id="upload-page-progress" class="upload-page-progress hidden">
+          <div id="upload-page-progress-bar" class="upload-page-progress-bar"></div>
+        </div>
+
+        <div class="upload-page-actions">
+          <button id="btn-upload-page-submit" class="btn btn-primary btn-lg" type="button" disabled>
+            <span class="ico ico-sm icon-upload" aria-hidden="true"></span>
+            <span id="upload-page-submit-label">Upload</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MEDIA PREVIEW & CAPTION MODAL -->
+  <div id="preview-modal" class="modal hidden">
+    <div class="modal-card preview-card" role="dialog" aria-modal="true" aria-label="Media preview">
+      <div class="modal-header">
+        <h3 id="preview-title">Preview</h3>
+        <button id="btn-close-preview" class="icon-btn icon-btn-sm" type="button" aria-label="Close preview" title="Close">
+          <span class="ico ico-sm icon-x" aria-hidden="true"></span>
+        </button>
+      </div>
+      <div id="preview-media-wrap" class="preview-media-wrap"></div>
+      <input id="preview-caption" class="modern-input" type="text" placeholder="Add a caption (optional)…" aria-label="Caption" />
+      <div class="preview-category-block">
+        <div class="preview-tags-head">
+          <span class="ico ico-xs icon-image" aria-hidden="true"></span>
+          <span>Category</span>
+        </div>
+        <div id="preview-category-group" class="preview-category-group" role="group" aria-label="Change media category">
+          <button class="upload-tag preview-category-btn" type="button" data-category="image" aria-pressed="false">Image</button>
+          <button class="upload-tag preview-category-btn" type="button" data-category="video" aria-pressed="false">Video</button>
+          <button class="upload-tag preview-category-btn" type="button" data-category="gif" aria-pressed="false">GIF</button>
+          <button class="upload-tag preview-category-btn" type="button" data-category="sticker" aria-pressed="false">Sticker</button>
+        </div>
+      </div>
+      <div class="preview-tags-block">
+        <div class="preview-tags-head">
+          <span class="ico ico-xs icon-star" aria-hidden="true"></span>
+          <span>Tags</span>
+        </div>
+        <div id="preview-tags-list" class="preview-tags-list"></div>
+        <div class="preview-tag-add-row">
+          <select id="preview-tag-select" class="modern-select preview-tag-select" aria-label="Choose a tag to add">
+            <option value="">Add a tag…</option>
+          </select>
+          <button id="btn-preview-add-tag" class="btn btn-secondary btn-sm" type="button">Add Tag</button>
+        </div>
+      </div>
+      <div class="preview-actions">
+        <button id="btn-preview-fav" class="btn btn-secondary btn-sm" type="button">
+          <span class="ico ico-xs icon-star" aria-hidden="true"></span>
+          <span class="btn-label">Favourite</span>
+        </button>
+        <button id="btn-preview-delete" class="btn btn-danger btn-sm" type="button">
+          <span class="ico ico-xs icon-trash" aria-hidden="true"></span>
+          <span class="btn-label">Delete</span>
+        </button>
+        <button id="btn-preview-send" class="btn btn-primary btn-sm preview-send-btn" type="button">
+          <span class="ico ico-xs icon-send" aria-hidden="true"></span>
+          <span>Send</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN LIGHTBOX VIEWER (Tap chat media to inspect) -->
+  <div id="lightbox-modal" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Media viewer">
+    <div class="lightbox-top">
+      <span id="lightbox-title" class="lightbox-title"></span>
+      <div class="lightbox-actions">
+        <a id="lightbox-download" class="icon-btn" download title="Download" aria-label="Download">
+          <span class="ico icon-download" aria-hidden="true"></span>
+        </a>
+        <button id="btn-close-lightbox" class="icon-btn" type="button" title="Close" aria-label="Close">
+          <span class="ico icon-x" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+    <div id="lightbox-content" class="lightbox-content"></div>
+    <div id="lightbox-caption" class="lightbox-caption hidden"></div>
+  </div>
+
+  <!-- SETTINGS SHEET (Bottom sheet on mobile, centered modal on desktop) -->
+  <div id="settings-backdrop" class="sheet-backdrop hidden"></div>
+  <div id="settings-modal" class="bottom-sheet settings-sheet hidden" role="dialog" aria-modal="true" aria-label="Settings">
+    <div class="sheet-handle-area">
+      <div class="sheet-handle"></div>
+    </div>
+    <div class="settings-header">
+      <h3>Settings</h3>
+      <button id="btn-close-settings" class="icon-btn icon-btn-sm" type="button" aria-label="Close settings" title="Close">
+        <span class="ico ico-sm icon-x" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <div class="settings-scroll">
+      <div id="settings-host-note" class="settings-host-note hidden" role="status">
+        <span class="ico ico-xs icon-lock" aria-hidden="true"></span>
+        <span>Only the host can change room settings.</span>
+      </div>
+      <div class="settings-group-label" data-host-section="privacy">Privacy</div>
+      <div class="settings-group" data-host-section="privacy">
+        <div class="setting-row">
+          <div class="setting-icon green"><span class="ico ico-sm icon-eye" aria-hidden="true"></span></div>
+          <div class="setting-text">
+            <div class="setting-title">Online &amp; Last Seen</div>
+            <div class="setting-desc">Share active status with joiner</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="setting-presence" checked aria-label="Share online and last seen status" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-group-label">Preferences</div>
+      <div class="settings-group">
+        <div class="setting-row">
+          <div class="setting-icon amber"><span class="ico ico-sm icon-bell" aria-hidden="true"></span></div>
+          <div class="setting-text">
+            <div class="setting-title">Notifications</div>
+            <div class="setting-desc">Sound chime &amp; subtle vibration</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="setting-notifications" checked aria-label="Sound and vibration notifications" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-icon slate"><span class="ico ico-sm icon-moon" aria-hidden="true"></span></div>
+          <div class="setting-text">
+            <div class="setting-title">Dark Theme</div>
+            <div class="setting-desc">Deep black, easy on the eyes</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="setting-theme" checked aria-label="Use dark theme" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-group-label">Room Info</div>
+      <div class="settings-group">
+        <div class="setting-row">
+          <div class="setting-icon blue"><span class="ico ico-sm icon-key" aria-hidden="true"></span></div>
+          <div class="setting-text">
+            <div class="setting-title">Room PIN</div>
+            <div class="setting-desc" id="settings-pin-value">---</div>
+          </div>
+          <button id="btn-settings-copy-pin" class="chip-btn" type="button">
+            <span class="ico ico-xs icon-copy" aria-hidden="true"></span>
+            <span>Copy</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="settings-danger-actions">
+        <button id="btn-clear-chat" class="btn btn-danger btn-block" type="button" data-host-only>
+          <span class="ico ico-sm icon-trash" aria-hidden="true"></span>
+          <span id="clear-chat-label">Clear Chat for Both</span>
+        </button>
+        <button id="btn-leave-room" class="btn btn-secondary btn-block" type="button">
+          <span class="ico ico-sm icon-log-out" aria-hidden="true"></span>
+          <span>Leave Room</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="app.js?v=20261224c"></script>
+</body>
+</html>

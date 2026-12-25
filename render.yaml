@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: private-chat-app
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ROOM_RETENTION_MS
+        value: "3600000"
+      - key: B2_SIGNED_URL_TTL_SEC
+        value: "7200"
+      - key: UPLOAD_PIN
+        sync: false
+      - key: B2_BUCKET_NAME
+        sync: false
+      - key: B2_KEY_ID
+        sync: false
+      - key: B2_APPLICATION_KEY
+        sync: false
+      - key: B2_ENDPOINT
+        sync: false
+      - key: B2_REGION
+        sync: false

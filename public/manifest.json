@@ -1,0 +1,18 @@
+{
+  "name": "Private Local Chat",
+  "short_name": "LocalChat",
+  "description": "Self-hosted, private, local-network two-person chat.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B0B0F",
+  "theme_color": "#0B0B0F",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
