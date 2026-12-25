@@ -19,10 +19,10 @@ const THUMBS_DIR = process.env.THUMBS_CACHE_DIR
 
 fs.mkdirSync(THUMBS_DIR, { recursive: true });
 
-// Upgraded resolution & quality so gallery grid previews look crisp on high-DPI phones/monitors
-// while still staying lightweight (~12-28 KB WebP). Full chat/preview/lightbox ALWAYS use original files.
-const THUMB_MAX_DIM = 480;
-const THUMB_QUALITY = 86;
+// Upgraded resolution & quality so gallery grid previews & video posters look crisp on high-DPI phones/monitors
+// while still staying lightweight (~16-38 KB WebP). Full chat/preview/lightbox ALWAYS use original files.
+const THUMB_MAX_DIM = 560;
+const THUMB_QUALITY = 88;
 const MAX_CONCURRENCY = 3;
 
 const inFlight = new Map();
@@ -102,21 +102,165 @@ function writeAtomic(destPath, buf) {
   }
 }
 
+function findMp4TopLevelAtoms(filePath) {
+  let fd;
+  try {
+    const stat = fs.statSync(filePath);
+    const totalSize = stat.size;
+    if (totalSize < 16) return null;
+    fd = fs.openSync(filePath, 'r');
+    const header = Buffer.allocUnsafe(16);
+    let offset = 0;
+    let moovOffset = -1;
+    let mdatOffset = -1;
+    let guard = 0;
+    while (offset + 8 <= totalSize && guard++ < 64) {
+      const n = fs.readSync(fd, header, 0, Math.min(16, totalSize - offset), offset);
+      if (n < 8) break;
+      let size = header.readUInt32BE(0);
+      const type = header.toString('ascii', 4, 8);
+      if (size === 1) {
+        if (n < 16) break;
+        size = Number(header.readBigUInt64BE(8));
+      } else if (size === 0) {
+        size = totalSize - offset;
+      }
+      if (!Number.isFinite(size) || size < 8) break;
+      if (type === 'moov' && moovOffset === -1) moovOffset = offset;
+      if (type === 'mdat' && mdatOffset === -1) mdatOffset = offset;
+      if (moovOffset !== -1 && mdatOffset !== -1) break;
+      offset += size;
+    }
+    return { moovOffset, mdatOffset };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+// Losslessly moves the MP4/MOV moov atom to the front (-c copy -movflags +faststart)
+// when needed so large HD videos start auto-playing on the very first HTTP Range request.
+function ensureVideoFaststart(localPath, originalName = '') {
+  return new Promise((resolve) => {
+    const ext = path.extname(originalName || localPath || '').toLowerCase();
+    if (!['.mp4', '.m4v', '.mov'].includes(ext)) return resolve({ remuxed: false });
+    if (!ffmpegPath || !fs.existsSync(ffmpegPath)) return resolve({ remuxed: false });
+
+    const atoms = findMp4TopLevelAtoms(localPath);
+    if (!atoms || atoms.moovOffset === -1 || atoms.mdatOffset === -1) {
+      return resolve({ remuxed: false });
+    }
+    if (atoms.moovOffset < atoms.mdatOffset) {
+      return resolve({ remuxed: false, alreadyFaststart: true });
+    }
+
+    const tmpOut = `${localPath}.faststart-${process.pid}-${crypto.randomBytes(3).toString('hex')}${ext}`;
+    const args = [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-y',
+      '-i', localPath,
+      '-c', 'copy',
+      '-movflags', '+faststart',
+      tmpOut
+    ];
+    execFile(ffmpegPath, args, { windowsHide: true, timeout: 120000 }, (err) => {
+      if (err) {
+        try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch {}
+        return resolve({ remuxed: false, error: err.message });
+      }
+      try {
+        const outStat = fs.statSync(tmpOut);
+        if (outStat.size < 1024) {
+          fs.unlinkSync(tmpOut);
+          return resolve({ remuxed: false });
+        }
+        fs.renameSync(tmpOut, localPath);
+        return resolve({ remuxed: true, size: outStat.size });
+      } catch {
+        try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch {}
+        return resolve({ remuxed: false });
+      }
+    });
+  });
+}
+
+function probeVideoMetadata(localPath) {
+  return new Promise((resolve) => {
+    if (!ffmpegPath || !fs.existsSync(ffmpegPath)) return resolve(null);
+    execFile(
+      ffmpegPath,
+      ['-hide_banner', '-i', localPath],
+      { encoding: 'utf8', maxBuffer: 2 * 1024 * 1024, windowsHide: true, timeout: 15000 },
+      (_err, _stdout, stderr) => {
+        const text = String(stderr || '');
+        const dimMatch = text.match(/Video:[^\r\n]*?\b(\d{2,5})x(\d{2,5})\b/);
+        let width = dimMatch ? Number(dimMatch[1]) : 0;
+        let height = dimMatch ? Number(dimMatch[2]) : 0;
+        // Account for display rotation metadata (e.g. portrait phone videos)
+        const rotMatch = text.match(/displaymatrix:\s*rotation of\s*(-?\d+(?:\.\d+)?)\s*degrees/i)
+          || text.match(/rotate\s*:\s*(-?\d+)/i);
+        if (rotMatch && width && height) {
+          const deg = Math.abs(Math.round(Number(rotMatch[1]))) % 180;
+          if (deg === 90) {
+            const tmp = width;
+            width = height;
+            height = tmp;
+          }
+        }
+        let duration = null;
+        const durMatch = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+        if (durMatch) {
+          duration = Math.round((Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3])) * 10) / 10;
+        }
+        if (width > 0 && height > 0) {
+          return resolve({ width, height, ...(duration !== null ? { duration } : {}) });
+        }
+        resolve(duration !== null ? { duration } : null);
+      }
+    );
+  });
+}
+
+async function probeMediaMetadata(localPath, type) {
+  if (!localPath || !fs.existsSync(localPath)) return null;
+  if (type === 'video') {
+    return probeVideoMetadata(localPath);
+  }
+  try {
+    const meta = await sharp(localPath, { pages: 1 }).metadata();
+    if (!meta || !meta.width || !meta.height) return null;
+    const orientation = Number(meta.orientation || 0);
+    const swapped = orientation >= 5 && orientation <= 8;
+    return {
+      width: swapped ? meta.height : meta.width,
+      height: swapped ? meta.width : meta.height
+    };
+  } catch {
+    return null;
+  }
+}
+
 function extractVideoFrameBuffer(inputSrc, seekSec) {
   return new Promise((resolve, reject) => {
     if (!ffmpegPath || !fs.existsSync(ffmpegPath)) {
       return reject(new Error('ffmpeg binary not available'));
     }
+    const isRemote = /^https?:\/\//i.test(String(inputSrc || ''));
     const args = [
       '-hide_banner',
       '-loglevel', 'error',
+      ...(isRemote ? ['-rw_timeout', '15000000'] : []),
       '-ss', String(seekSec),
       '-i', inputSrc,
       '-frames:v', '1',
       '-vf', `scale='min(${THUMB_MAX_DIM},iw)':-2`,
       '-f', 'image2pipe',
       '-vcodec', 'mjpeg',
-      '-q:v', '3',
+      '-q:v', '2',
       'pipe:1'
     ];
     execFile(
@@ -314,6 +458,8 @@ module.exports = {
   getThumbB2Key,
   getThumbUrl,
   thumbExists,
+  ensureVideoFaststart,
+  probeMediaMetadata,
   ensureThumbForItem,
   generateAndStoreThumbFromLocalFile,
   removeThumbForItem,

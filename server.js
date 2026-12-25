@@ -487,6 +487,16 @@ function computeFileHashSync(absPath) {
   return hash.digest('hex');
 }
 
+function computeFileHashAsync(absPath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(absPath, { highWaterMark: HASH_CHUNK_SIZE });
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
 function getFileHashCached(absPath, statInfo = null) {
   try {
     const stat = statInfo || fs.statSync(absPath);
@@ -1178,7 +1188,15 @@ const io = new Server(server, {
   pingTimeout: 60000
 });
 
-app.use(compression({ threshold: 1024 }));
+app.use(compression({
+  threshold: 1024,
+  filter: (req, res) => {
+    if (req.path && (req.path.startsWith('/uploads/') || req.path.startsWith('/thumbs/'))) {
+      return false;
+    }
+    return compression.filter(req, res);
+  }
+}));
 app.use(express.json());
 app.use(express.static(path.join(ROOT_DIR, 'public'), {
   setHeaders: (res, filePath) => {
@@ -1230,11 +1248,16 @@ if (USE_CLOUD_STORAGE) {
       const downloadName = isDownload
         ? String(req.query.name || path.posix.basename(rel))
         : null;
+      const inferredMime = guessMimeFromExt(path.extname(rel));
+      const contentType = inferredMime && inferredMime !== 'application/octet-stream'
+        ? inferredMime
+        : null;
 
       const signedUrl = await storage.getSignedDownloadUrl(b2Key, {
-        downloadFilename: downloadName
+        downloadFilename: downloadName,
+        contentType
       });
-      res.setHeader('Cache-Control', isDownload ? 'private, no-store' : 'private, max-age=1800');
+      res.setHeader('Cache-Control', isDownload ? 'private, no-store' : 'private, max-age=900');
       return res.redirect(302, signedUrl);
     } catch (err) {
       console.error('[B2] Signed URL error:', err && err.message ? err.message : err);
@@ -1653,7 +1676,24 @@ app.post('/api/media/upload', upload.array('files', 20), async (req, res) => {
 
   try {
     for (const file of files) {
-      const fileHash = computeFileHashSync(file.path);
+      const type = resolveUploadType(requestedTag, file.mimetype, file.originalname);
+      const tags = normalizeTagList([type, ...customTags]);
+      const typeFolder = MEDIA_TYPE_FOLDERS[type] || 'images';
+      const extMime = guessMimeFromExt(path.extname(file.originalname || file.filename));
+      const contentType = file.mimetype && file.mimetype !== 'application/octet-stream'
+        ? file.mimetype
+        : extMime;
+
+      // Losslessly move MP4/MOV moov atom to front so large HD videos auto-play immediately over Range requests
+      let finalSize = file.size;
+      if (type === 'video') {
+        const faststartRes = await thumbs.ensureVideoFaststart(file.path, file.originalname || file.filename);
+        if (faststartRes && faststartRes.remuxed && faststartRes.size) {
+          finalSize = faststartRes.size;
+        }
+      }
+
+      const fileHash = await computeFileHashAsync(file.path);
       const existing = hashIndex.get(fileHash);
 
       if (existing) {
@@ -1664,16 +1704,19 @@ app.post('/api/media/upload', upload.array('files', 20), async (req, res) => {
           existing.tag = existing.type || 'image';
           await syncItemFilesWithTags(existing);
         }
-        duplicates.push(existing);
+        duplicates.push({ ...existing, thumbUrl: thumbs.getThumbUrl(existing) });
         continue;
       }
 
-      const type = resolveUploadType(requestedTag, file.mimetype, file.originalname);
-      const tags = normalizeTagList([type, ...customTags]);
-      const typeFolder = MEDIA_TYPE_FOLDERS[type] || 'images';
-      const contentType = file.mimetype && file.mimetype !== 'application/octet-stream'
-        ? file.mimetype
-        : guessMimeFromExt(path.extname(file.originalname || file.filename));
+      const mediaMeta = await thumbs.probeMediaMetadata(file.path, type).catch(() => null);
+      const metaFields = {};
+      if (mediaMeta && Number(mediaMeta.width) > 0 && Number(mediaMeta.height) > 0) {
+        metaFields.width = Number(mediaMeta.width);
+        metaFields.height = Number(mediaMeta.height);
+      }
+      if (mediaMeta && Number(mediaMeta.duration) > 0) {
+        metaFields.duration = Number(mediaMeta.duration);
+      }
       const relPaths = [];
 
       if (USE_CLOUD_STORAGE) {
@@ -1717,7 +1760,8 @@ app.post('/api/media/upload', upload.array('files', 20), async (req, res) => {
           type,
           tag: type,
           tags,
-          size: file.size,
+          size: finalSize,
+          ...metaFields,
           favourite: false,
           createdAt: now,
           lastUsedAt: now
@@ -1774,11 +1818,18 @@ app.post('/api/media/upload', upload.array('files', 20), async (req, res) => {
           type,
           tag: type,
           tags,
-          size: file.size,
+          size: finalSize,
+          ...metaFields,
           favourite: false,
           createdAt: now,
           lastUsedAt: now
         };
+        try {
+          const localAbs = path.resolve(UPLOADS_DIR, relPaths[0]);
+          await thumbs.generateAndStoreThumbFromLocalFile(entry, localAbs, { storage });
+        } catch (thumbErr) {
+          console.warn('[Thumb] Generation skipped:', thumbErr && thumbErr.message ? thumbErr.message : thumbErr);
+        }
         db.push(entry);
         hashIndex.set(fileHash, entry);
         added.push({ ...entry, thumbUrl: thumbs.getThumbUrl(entry) });
@@ -1787,18 +1838,17 @@ app.post('/api/media/upload', upload.array('files', 20), async (req, res) => {
 
     saveMediaDb(db);
     lastSyncAt = Date.now();
-    if (!USE_CLOUD_STORAGE && added.length) {
-      setImmediate(() => {
-        for (const entry of added) {
-          thumbs.ensureThumbForItem(entry, UPLOADS_DIR, { storage }).catch(() => {});
-        }
-      });
-    }
     io.emit('media-library-updated');
     res.json({ added, duplicates, duplicateCount: duplicates.length });
   } catch (err) {
     for (const file of files) safeUnlink(file.path);
     console.error('Upload error:', err);
+    const errCode = err && (err.Code || err.code || err.name);
+    if (errCode === 'InvalidAccessKeyId' || errCode === 'SignatureDoesNotMatch' || errCode === 'UnauthorizedAccess') {
+      return res.status(502).json({
+        error: 'Backblaze B2 authentication failed. Check B2_KEY_ID and B2_APPLICATION_KEY in .env.'
+      });
+    }
     res.status(500).json({ error: (err && err.message) || 'Upload failed.' });
   }
 });
@@ -2302,16 +2352,35 @@ io.on('connection', (socket) => {
       return;
     }
 
+    const enrichMedia = (rawMedia) => {
+      if (!rawMedia || !rawMedia.url) return null;
+      const dbMatch = rawMedia.id
+        ? getMediaDbCached().find((m) => m.id === rawMedia.id)
+        : null;
+      const thumbUrl = rawMedia.thumbUrl || (dbMatch ? thumbs.getThumbUrl(dbMatch) : null);
+      const width = Number(rawMedia.width || (dbMatch && dbMatch.width) || 0) || null;
+      const height = Number(rawMedia.height || (dbMatch && dbMatch.height) || 0) || null;
+      const duration = Number(rawMedia.duration || (dbMatch && dbMatch.duration) || 0) || null;
+      const size = Number(rawMedia.size || (dbMatch && dbMatch.size) || 0) || null;
+      const mimetype = rawMedia.mimetype || (dbMatch && dbMatch.mimetype) || null;
+      return {
+        id: rawMedia.id || null,
+        url: rawMedia.url,
+        ...(thumbUrl ? { thumbUrl } : {}),
+        type: rawMedia.type || (dbMatch && dbMatch.type) || 'image',
+        originalName: rawMedia.originalName || (dbMatch && dbMatch.originalName) || '',
+        ...(mimetype ? { mimetype } : {}),
+        ...(size ? { size } : {}),
+        ...(width && height ? { width, height } : {}),
+        ...(duration ? { duration } : {})
+      };
+    };
+
     const message = {
       id: crypto.randomUUID(),
       senderRole: currentRole,
       text,
-      media: isMedia ? {
-        id: payload.media.id || null,
-        url: payload.media.url,
-        type: payload.media.type || 'image',
-        originalName: payload.media.originalName || ''
-      } : null,
+      media: isMedia ? enrichMedia(payload.media) : null,
       replyTo: payload.replyTo || null,
       reactions: [],
       status: 'sent',
@@ -2379,12 +2448,17 @@ io.on('connection', (socket) => {
         key: value,
         by: currentRole,
         emoji: hasMedia ? null : emoji,
-        media: hasMedia ? {
-          id: media.id || null,
-          url: media.url,
-          type: media.type || 'image',
-          originalName: media.originalName || ''
-        } : null
+        media: hasMedia ? (() => {
+          const dbMatch = media.id ? getMediaDbCached().find((m) => m.id === media.id) : null;
+          const thumbUrl = media.thumbUrl || (dbMatch ? thumbs.getThumbUrl(dbMatch) : null);
+          return {
+            id: media.id || null,
+            url: media.url,
+            ...(thumbUrl ? { thumbUrl } : {}),
+            type: media.type || (dbMatch && dbMatch.type) || 'image',
+            originalName: media.originalName || (dbMatch && dbMatch.originalName) || ''
+          };
+        })() : null
       });
     }
 

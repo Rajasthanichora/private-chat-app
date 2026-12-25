@@ -104,7 +104,10 @@ async function getSignedDownloadUrl(key, options = {}) {
   const safeDownloadName = downloadFilename
     ? String(downloadFilename).replace(/[\r\n"]/g, '_').slice(0, 180)
     : null;
-  const cacheKey = safeDownloadName ? `${norm}|dl:${safeDownloadName}` : `${norm}|inline`;
+  const safeContentType = contentType ? String(contentType).trim().toLowerCase() : null;
+  const cacheKey = safeDownloadName
+    ? `${norm}|dl:${safeDownloadName}|ct:${safeContentType || ''}`
+    : `${norm}|inline|ct:${safeContentType || ''}`;
   const now = Date.now();
   const cached = signedUrlCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -119,8 +122,8 @@ async function getSignedDownloadUrl(key, options = {}) {
     const encodedName = encodeURIComponent(safeDownloadName);
     params.ResponseContentDisposition = `attachment; filename="${safeDownloadName.replace(/[^\x20-\x7E]/g, '_')}"; filename*=UTF-8''${encodedName}`;
   }
-  if (contentType) {
-    params.ResponseContentType = contentType;
+  if (safeContentType) {
+    params.ResponseContentType = safeContentType;
   }
 
   const url = await getSignedUrl(getClient(), new GetObjectCommand(params), { expiresIn });
